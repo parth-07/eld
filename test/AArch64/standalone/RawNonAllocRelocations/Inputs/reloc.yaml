@@ -1,0 +1,25 @@
+--- !ELF
+FileHeader:
+  Class: ELFCLASS64
+  Data: ELFDATA2LSB
+  Type: ET_REL
+  Machine: EM_AARCH64
+Sections:
+  - Name: .debug_raw
+    Type: SHT_PROGBITS
+    Content: '1122334455667788'
+  - Name: .rela.debug_raw
+    Type: [[SECTION_TYPE=SHT_RELA]]
+    Link: .symtab
+    Info: .debug_raw
+    Relocations:
+      - Offset: [[OFFSET=0]]
+        Symbol: [[SYMBOL=value]]
+        Type: [[TYPE=R_AARCH64_ABS64]]
+        Addend: 0
+Symbols:
+  - Name: value
+    Type: [[SYMTYPE=STT_NOTYPE]]
+    Binding: STB_GLOBAL
+    Index: [[SYMINDEX=SHN_ABS]]
+    Value: 0x1234

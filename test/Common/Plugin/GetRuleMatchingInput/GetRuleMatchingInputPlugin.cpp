@@ -9,6 +9,10 @@ public:
   GetRuleMatchingInputPlugin()
       : eld::plugin::LinkerPlugin("GetRuleMatchingInputPlugin") {}
 
+  void Init(const std::string &Options) override {
+    CheckQuery = Options == "check-query";
+  }
+
   void VisitSections(eld::plugin::InputFile IF) override {
     if (endswith(IF.getFileName(), "2.o")) {
       // Remember 2.o; it will be used as the rule-matching input for a
@@ -54,7 +58,24 @@ public:
               << comSymSect.getRuleMatchingInput().getFileName() << "\n";
   }
 
+  void ActBeforeSectionMerging() override {
+    if (!CheckQuery)
+      return;
+    auto expComSym = getLinker()->getSymbol("C");
+    ELDEXP_REPORT_AND_RETURN_VOID_IF_ERROR(getLinker(), expComSym);
+    for (auto S : {BarSect, expComSym.value().getChunk().getSection()}) {
+      auto Query = getLinker()->getOutputSectionAndRule(S);
+      ELDEXP_REPORT_AND_RETURN_VOID_IF_ERROR(getLinker(), Query);
+      auto [Output, Rule] = Query.value();
+      std::cout << "Query agrees with assignment: "
+                << (Output == S.getOutputSection() &&
+                    Rule == S.getLinkerScriptRule())
+                << " " << Output.getName() << "\n";
+    }
+  }
+
 private:
+  bool CheckQuery = false;
   bool endswith(const std::string &s, const std::string &suffix) {
     if (s.size() < suffix.size())
       return false;

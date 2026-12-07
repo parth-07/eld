@@ -113,6 +113,9 @@ public:
   /// readRelocations - read all relocation entries
   bool readRelocations();
 
+  /// Cook candidates mapped to allocatable outputs before GC and scanning.
+  void materializeRawNonAllocRelocations();
+
   /// Merge strings and constants and handle their relocations.
   void doMergeStringsAndConstants();
 
@@ -411,6 +414,8 @@ public:
   bool emitArchiveMemberReport(llvm::StringRef Filename) const;
 
 private:
+  bool processRelocation(Relocation *R);
+
   /// Validates and registers every node of a single parsed VersionScript
   /// DecoratedPath is used only for diagnostics.
   bool registerVersionScriptNodes(const VersionScript *VS,

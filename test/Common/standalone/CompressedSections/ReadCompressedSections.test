@@ -4,8 +4,10 @@
 #produce uncompressed output
 #END_COMMENT
 #START_TEST
-RUN: %clang %clangopts -c %p/Inputs/1.c -gz -g -o %t1.1.o -ffunction-sections
-RUN: %link %linkopts %t1.1.o -o %t2.out --verbose 2>&1 | %filecheck %s -check-prefix=COMPRESS
+RUN: %clang %clangopts -o %t1.0.o -c %p/Inputs/1.c -g -ffunction-sections
+RUN: %objcopy --compress-debug-sections=zlib %t1.0.o %t1.1.o
+RUN: %link %linkopts -o %t2.out %t1.1.o --verbose 2>&1 | \
+RUN:   %filecheck %s --check-prefix=COMPRESS
 
 #COMPRESS-DAG: Verbose: Reading compressed section .debug{{.*}} from file {{.*}}1.o
 

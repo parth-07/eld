@@ -606,10 +606,17 @@ eld::Expected<bool> ELFReader<ELFT>::readCompressedSection(ELFSection *S) {
     return std::make_unique<plugin::DiagnosticEntry>(plugin::DiagnosticEntry(
         Diag::err_cannot_read_section, {S->name().str()}));
 
+  // Check if zlib is available before calling decompress.
+  if (!llvm::compression::zlib::isAvailable())
+    return std::make_unique<plugin::DiagnosticEntry>(plugin::DiagnosticEntry(
+        Diag::fatal_zlib_unavailable,
+        {S->name().str(), S->originalInput()->getInput()->decoratedPath()}));
+
   size_t uncompressedSize = hdr->ch_size;
   typename ELFReader<ELFT>::uintX_t alignment =
       std::max<typename ELFReader<ELFT>::uintX_t>(hdr->ch_addralign, 1);
-  rawData = rawData.slice(sizeof(*hdr), sizeof(*hdr) + uncompressedSize);
+  // ch_size describes the output, not the compressed payload length.
+  rawData = rawData.drop_front(sizeof(*hdr));
 
   char *uncompressedBuf = this->m_Module.getUninitBuffer(uncompressedSize);
   if (llvm::Error e = llvm::compression::zlib::decompress(

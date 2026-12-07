@@ -1,0 +1,60 @@
+#---InputFileRuleMatching.test---------------- PartialLink,LS ----------------#
+#BEGIN_COMMENT
+# Exact non-archive selectors match INPUT and GROUP entries by their logical
+# filenames. Wildcards, exclusions, archives, positional inputs, and namespecs
+# retain their resolved matching paths.
+#END_COMMENT
+#START_TEST
+RUN: %rm %t
+RUN: %mkdir -p %t/search/sub %t/reproduce
+RUN: %cp %p/Inputs/*.t %t
+RUN: %clang %clangopts -o %t/search/foo.o -c %p/Inputs/foo.c
+RUN: %clang %clangopts -o %t/search/sub/foo.o -c %p/Inputs/sub.c
+RUN: %clang %clangopts -o %t/search/member.o -c %p/Inputs/member.c
+RUN: %clang %clangopts -o %t/search/control.o -c %p/Inputs/control.c \
+RUN:   -DNAME=positional
+RUN: %clang %clangopts -o %t/search/namespec.o -c %p/Inputs/control.c \
+RUN:   -DNAME=namespec
+RUN: %ar cr %t/search/libfoo.a %t/search/member.o
+RUN: %ar cr %t/search/libcontrol.a %t/search/namespec.o
+RUN: cd %t && %link %linkopts -o input.out search/control.o -r \
+RUN:   --whole-archive -Lsearch -T input.t
+RUN: %readelf -SW %t/input.out | %filecheck %s \
+RUN:   --implicit-check-not=.resolved_exclusion --implicit-check-not=.basename \
+RUN:   --implicit-check-not=.fallback --implicit-check-not=.wrong
+RUN: cd %t && %link %linkopts -o group.out search/control.o -r \
+RUN:   --whole-archive -Lsearch -T group.t
+RUN: %readelf -SW %t/group.out | %filecheck %s \
+RUN:   --implicit-check-not=.resolved_exclusion --implicit-check-not=.basename \
+RUN:   --implicit-check-not=.fallback --implicit-check-not=.wrong
+RUN: cd %t && %link %linkopts -o search.out search/control.o -r \
+RUN:   --whole-archive -T search.t
+RUN: %readelf -SW %t/search.out | %filecheck %s \
+RUN:   --implicit-check-not=.resolved_exclusion --implicit-check-not=.basename \
+RUN:   --implicit-check-not=.fallback --implicit-check-not=.wrong
+RUN: %cp %t/search/foo.o %t/search/bar.o
+RUN: cd %t && %link %linkopts -o remap.out -r -Lsearch -T remap.t \
+RUN:   --remap-inputs=foo.o=bar.o
+RUN: %readelf -SW %t/remap.out | %filecheck %s --check-prefix=REMAP \
+RUN:   --implicit-check-not=.wrong --implicit-check-not=.fallback
+RUN: cd %t && %link %linkopts -o original.out -r -Lsearch -T replay.t \
+RUN:   --reproduce input.tar
+RUN: %readelf -SW %t/original.out | %filecheck %s --check-prefix=REPLAY \
+RUN:   --implicit-check-not=.fallback
+RUN: %tar -xf %t/input.tar -C %t/reproduce --strip-components=1
+RUN: %mv %t/search %t/hidden-search
+RUN: cd %t/reproduce && %link @response.txt -o extracted.out
+RUN: %readelf -SW %t/reproduce/extracted.out | %filecheck %s \
+RUN:   --check-prefix=REPLAY --implicit-check-not=.fallback
+RUN: cd %t && %link --replay input.tar -o replay.out
+RUN: %readelf -SW %t/replay.out | %filecheck %s --check-prefix=REPLAY \
+RUN:   --implicit-check-not=.fallback
+#END_TEST
+CHECK-DAG: .matched PROGBITS {{.*}} 000008
+CHECK-DAG: .wildcard PROGBITS {{.*}} 000004
+CHECK-DAG: .archive PROGBITS {{.*}} 000004
+CHECK-DAG: .logical_exclusion PROGBITS {{.*}} 000008
+CHECK-DAG: .excluded PROGBITS {{.*}} 000008
+CHECK-DAG: .control PROGBITS {{.*}} 000008
+REPLAY: .matched PROGBITS {{.*}} 000008
+REMAP: .matched PROGBITS {{.*}} 000004

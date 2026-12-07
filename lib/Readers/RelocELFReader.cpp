@@ -19,7 +19,6 @@
 #include "eld/SymbolResolver/Resolver.h"
 #include "eld/Target/GNULDBackend.h"
 #include "llvm/BinaryFormat/ELF.h"
-#include "llvm/Support/Compression.h"
 #include <cstdint>
 #include <numeric>
 #include <string>
@@ -192,59 +191,7 @@ RelocELFReader<ELFT>::getGroupFlag(const ELFSection *S) const {
 
 template <class ELFT>
 eld::Expected<bool> RelocELFReader<ELFT>::readCompressedSection(ELFSection *S) {
-  LinkerConfig &config = this->m_Module.getConfig();
-
-  config.raise(Diag::reading_compressed_section)
-      << S->name() << S->originalInput()->getInput()->decoratedPath();
-  if (!S->size())
-    return true;
-  llvm::StringRef rawData = S->getContents();
-
-  if (rawData.size() < sizeof(typename ELFReader<ELFT>::Elf_Chdr))
-    return std::make_unique<plugin::DiagnosticEntry>(plugin::DiagnosticEntry(
-        Diag::err_cannot_read_section, {S->name().str()}));
-
-  const typename ELFReader<ELFT>::Elf_Chdr *hdr =
-      reinterpret_cast<const typename ELFReader<ELFT>::Elf_Chdr *>(
-          rawData.data());
-  if (hdr->ch_type != llvm::ELF::ELFCOMPRESS_ZLIB)
-    return std::make_unique<plugin::DiagnosticEntry>(plugin::DiagnosticEntry(
-        Diag::err_cannot_read_section, {S->name().str()}));
-
-  // Check if zlib is available before calling decompress.
-  if (!llvm::compression::zlib::isAvailable())
-    return std::make_unique<plugin::DiagnosticEntry>(plugin::DiagnosticEntry(
-        Diag::fatal_zlib_unavailable,
-        {S->name().str(), S->originalInput()->getInput()->decoratedPath()}));
-
-  size_t uncompressedSize = hdr->ch_size;
-  typename ELFReader<ELFT>::uintX_t alignment =
-      std::max<typename ELFReader<ELFT>::uintX_t>(hdr->ch_addralign, 1);
-  rawData = rawData.slice(sizeof(*hdr), sizeof(*hdr) + uncompressedSize);
-
-  char *uncompressedBuf = this->m_Module.getUninitBuffer(uncompressedSize);
-  if (llvm::Error e = llvm::compression::zlib::decompress(
-          llvm::arrayRefFromStringRef(rawData), (uint8_t *)uncompressedBuf,
-          uncompressedSize)) {
-    plugin::DiagnosticEntry de =
-        config.getDiagEngine()->convertToDiagEntry(std::move(e));
-    return std::make_unique<plugin::DiagnosticEntry>(de);
-  }
-
-  // Reset the section flag, linker is going to write the data uncompressed
-  S->setFlags(S->getFlags() & ~llvm::ELF::SHF_COMPRESSED);
-
-  RegionFragment *frag =
-      make<RegionFragment>(llvm::StringRef(uncompressedBuf, uncompressedSize),
-                           S, Fragment::Type::Region, alignment);
-  S->addFragment(frag);
-
-  // Record stuff in the map file
-  LayoutInfo *layoutInfo = this->m_Module.getLayoutInfo();
-  if (layoutInfo)
-    layoutInfo->recordFragment(&this->m_InputFile, S, frag);
-
-  return true;
+  return ELFReader<ELFT>::readCompressedSection(S);
 }
 
 template <class ELFT>
@@ -348,6 +295,91 @@ RelocELFReader<ELFT>::readRelocationSection(ELFSection *RS) {
   GNULDBackend &backend = this->m_Module.getBackend();
   InputFile *inputFile = this->getInputFile();
   ELFObjectFile *EObj = llvm::cast<ELFObjectFile>(inputFile);
+
+  if constexpr (isRela && std::is_same_v<ELFT, llvm::object::ELF64LE>) {
+    LinkerConfig &Config = this->m_Module.getConfig();
+    ELFSection *Patched = RS->getLink();
+    bool Eligible = Config.targets().triple().getArch() == llvm::Triple::aarch64 &&
+                    (Config.codeGenType() == LinkerConfig::Exec ||
+                     Config.codeGenType() == LinkerConfig::DynObj) &&
+                    !Config.options().emitRelocs() &&
+                    !Config.options().hasLTO() &&
+                    !this->m_Module.needLTOToBeInvoked() && !EObj->isLTOObject() &&
+                    this->m_Module.getScript().getPlugins().empty() &&
+                    this->m_Module.getNonRefSections().empty() &&
+                    !Config.getPrinter()->isVerbose() &&
+                    !Config.getPrinter()->trace() &&
+                    Config.options().getMergeStrTraceType() ==
+                        GeneralOptions::NONE &&
+                    Config.options().gcCref().empty() && Patched &&
+                    !Patched->isAlloc() && Patched->isProgBits() &&
+                    !Patched->isIgnore() && !Patched->isDiscard() &&
+                    (Patched->isDebugKind() ||
+                     Patched->getKind() == LinkerSectionKind::Regular) &&
+                    (!Config.options().gcSections() || Patched->isDebugKind()) &&
+                    !(Patched->getFlags() &
+                      (llvm::ELF::SHF_MERGE | llvm::ELF::SHF_EXECINSTR |
+                       llvm::ELF::SHF_TLS | llvm::ELF::SHF_LINK_ORDER)) &&
+                    Patched->fragmentCount() == 1 &&
+                    Patched->getFrontFragment()->getKind() == Fragment::Region &&
+                    !((*this->m_RawSectHdrs)[Patched->getIndex()].sh_flags &
+                      llvm::ELF::SHF_COMPRESSED) &&
+                    !Patched->name().starts_with(".zdebug") &&
+                    llvm::count_if(EObj->getRelocationSections(),
+                                   [Patched](ELFSection *S) {
+                                     return S->getLink() == Patched;
+                                   }) == 1;
+    if (Eligible) {
+      for (const auto &R : relRange) {
+        uint32_t Index = R.getSymbol(false);
+        LDSymbol *Sym = EObj->getSymbol(Index);
+        if (!Sym)
+          return std::make_unique<plugin::DiagnosticEntry>(
+              Diag::err_cannot_read_symbol,
+              std::vector<std::string>{
+                  std::to_string(Index),
+                  inputFile->getInput()->getResolvedPath().getFullPath()});
+        uint32_t Type = R.getType(false);
+        if (Type != llvm::ELF::R_AARCH64_ABS32 &&
+            Type != llvm::ELF::R_AARCH64_ABS64) {
+          Eligible = false;
+          break;
+        }
+        uint64_t Width = Type == llvm::ELF::R_AARCH64_ABS32 ? 4 : 8;
+        uint64_t Size = Patched->getFrontFragment()->size();
+        if (R.r_offset > Size || Width > Size - R.r_offset)
+          return std::make_unique<plugin::DiagnosticEntry>(
+              Diag::corrupt_input_file,
+              std::vector<std::string>{
+                  inputFile->getInput()->getResolvedPath().getFullPath(),
+                  "relocation patch extends beyond section " +
+                      Patched->name().str()});
+        ResolveInfo *Info = Sym->resolveInfo();
+        if (!Info->isDefine() || Info->isDyn() || Info->isBitCode() ||
+            Info->isIFunc() || Info->isThreadLocal() ||
+            (Info->type() != ResolveInfo::NoType &&
+             Info->type() != ResolveInfo::Object &&
+             Info->type() != ResolveInfo::Function && !Info->isSection()) ||
+            !Info->outSymbol() || Info->outSymbol()->scriptDefined()) {
+          Eligible = false;
+          break;
+        }
+      }
+      if (Eligible) {
+        for (const auto &R : relRange) {
+          LDSymbol *Sym = EObj->getSymbol(R.getSymbol(false));
+          if (Sym->resolveInfo()->isSection())
+            if (ELFSection *S = EObj->getELFSection(Sym->sectionIndex()))
+              S->setWanted(true);
+          FragmentRef *Ref = Sym->resolveInfo()->outSymbol()->fragRef();
+          if (Ref && Ref->frag() && !Ref->frag()->getOwningSection()->size())
+            Ref->frag()->getOwningSection()->setWanted(true);
+        }
+        RS->setRawNonAllocRelocations(relRange);
+        return true;
+      }
+    }
+  }
 
   for (const auto &R : relRange) {
     uint32_t rSym = R.getSymbol(/*isMips=*/false);

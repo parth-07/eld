@@ -1,0 +1,56 @@
+#---RawNonAllocRelocations.test------------- Executable ----------------#
+#BEGIN_COMMENT
+# Compare raw RELA sync with the cooked verbose path, including suffix/interior
+# string references, merged constants, truncation, overlap and GC tombstones.
+#END_COMMENT
+#START_TEST
+RUN: %clang %clangopts -o %t1.o -c %p/Inputs/1.s
+RUN: %clang %clangopts -o %t2.o -c %p/Inputs/2.s
+RUN: %link %linkopts -o %t1.out %t1.o %t2.o -T %p/Inputs/layout.t
+RUN: %link %linkopts -o %t2.out %t1.o %t2.o -T %p/Inputs/layout.t \
+RUN:   --verbose
+RUN: cmp %t1.out %t2.out
+RUN: %readelf -x .debug_raw %t1.out | %filecheck %s --check-prefix=RAW
+RUN: %link %linkopts -o %t3.out %t1.o %t2.o -T %p/Inputs/layout.t \
+RUN:   --gc-sections --entry=_start
+RUN: %link %linkopts -o %t4.out %t1.o %t2.o -T %p/Inputs/layout.t \
+RUN:   --gc-sections --entry=_start --verbose
+RUN: cmp %t3.out %t4.out
+RUN: %readelf -x .debug_raw %t3.out | %filecheck %s --check-prefix=GCRAW
+RUN: %readelf -x .debug_loc -x .debug_ranges -x .debug_info %t3.out \
+RUN:   | %filecheck %s --check-prefix=GC
+RUN: %link %linkopts -o %t5.out %t1.o %t2.o -T %p/Inputs/layout.t \
+RUN:   --threads --thread-count=2
+RUN: cmp %t1.out %t5.out
+RUN: %link %linkopts -o %t6.out %t1.o %t2.o -T %p/Inputs/layout.t \
+RUN:   --no-merge-strings --no-merge-constants
+RUN: %link %linkopts -o %t7.out %t1.o %t2.o -T %p/Inputs/layout.t \
+RUN:   --no-merge-strings --no-merge-constants --verbose
+RUN: cmp %t6.out %t7.out
+RUN: %link %linkopts -o %t8.out %t1.o %t2.o -T %p/Inputs/layout.t \
+RUN:   --global-merge-non-alloc-strings
+RUN: %link %linkopts -o %t9.out %t1.o %t2.o -T %p/Inputs/layout.t \
+RUN:   --global-merge-non-alloc-strings --verbose
+RUN: cmp %t8.out %t9.out
+RUN: %link %linkopts -o %t10.out %t1.o %t2.o -T %p/Inputs/layout.t \
+RUN:   --shared
+RUN: %link %linkopts -o %t11.out %t1.o %t2.o -T %p/Inputs/layout.t \
+RUN:   --shared --verbose
+RUN: cmp %t10.out %t11.out
+RUN: %clang %clangopts -o %t3.o -c %p/Inputs/empty.s
+RUN: %link %linkopts -o %t12.out %t3.o
+RUN: %link %linkopts -o %t13.out %t3.o --verbose
+RUN: cmp %t12.out %t13.out
+RUN: %readelf -x .debug_patch %t12.out | %filecheck %s --check-prefix=EMPTY
+#END_TEST
+RAW: 0x00000000 03100000 00000000
+RAW: 0x00000010 03200000 00000000 0a000000 f8ffffff
+RAW: 0x00000020 00000000 05000000 01000000
+GCRAW: 0x00000000 03100000 00000000 07000000 0d000000
+EMPTY: 00000000 00000000
+GC: Hex dump of section '.debug_loc':
+GC: 01000000 00000000
+GC: Hex dump of section '.debug_ranges':
+GC: 01000000 00000000
+GC: Hex dump of section '.debug_info':
+GC: 00000000 00000000

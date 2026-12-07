@@ -349,7 +349,7 @@ LinkerWrapper::getOutputSectionAndRule(Section S) {
                    "ActBeforePerformingLayout", "CreatingSegments",
                    "AfterLayout", "ActBeforeWritingOutput");
 
-  InputFile F = S.getInputFile();
+  InputFile F = S.getRuleMatchingInput();
 
   auto *Script = getLinkerScript().getLinkerScript();
   auto *Input = F.getInputFile()->getInput();

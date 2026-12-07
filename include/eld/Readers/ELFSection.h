@@ -23,6 +23,7 @@
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/ADT/iterator_range.h"
+#include "llvm/Object/ELFTypes.h"
 #include <string>
 
 namespace eld {
@@ -345,6 +346,13 @@ public:
     return llvm::make_range(Relocations.begin(), Relocations.end());
   }
   size_t getRelocationCount() const { return Relocations.size(); }
+  llvm::ArrayRef<llvm::object::ELF64LE::Rela> getRawNonAllocRelocations() const {
+    return RawNonAllocRelocations;
+  }
+  void setRawNonAllocRelocations(
+      llvm::ArrayRef<llvm::object::ELF64LE::Rela> Relocs) {
+    RawNonAllocRelocations = Relocs;
+  }
   void clearRelocations() { Relocations.clear(); }
   template <typename PredicateT>
   void removeRelocationsIf(PredicateT Predicate) {
@@ -408,6 +416,8 @@ protected:
 
   llvm::SmallVector<Fragment *, 0> Fragments;
   llvm::SmallVector<Relocation *, 0> Relocations;
+  // The input file owns these validated records, not the section's arena.
+  llvm::ArrayRef<llvm::object::ELF64LE::Rela> RawNonAllocRelocations;
   bool IsFolded = false;
 };
 

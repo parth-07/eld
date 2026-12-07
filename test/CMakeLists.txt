@@ -109,6 +109,7 @@ if (NOT USE_LLVM_UTILS_FROM_INSTALL OR ELD_USE_EXTERNAL_LLVM)
       llvm-objdump
       llvm-readelf
       llvm-readobj
+      llvm-remarkutil
       llvm-strings
       llvm-strip
     )

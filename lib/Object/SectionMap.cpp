@@ -93,12 +93,17 @@ SectionMap::findIn(OutputSectionEntryDescList::iterator OutBegin,
                    bool IsArchive, std::string Name, uint64_t InputSectionHash,
                    uint64_t InputFileHash, uint64_t NameHash) {
   bool IsCommonSection = llvm::isa<CommonELFSection>(&CurInputSection);
+  InputFile *Input = CurInputSection.getInputFile();
+  if (IsCommonSection)
+    Input = llvm::cast<CommonELFSection>(CurInputSection).getOrigin();
+  if (CurInputSection.getOldInputFile())
+    Input = CurInputSection.getOldInputFile();
   for (auto Out = OutBegin, OutEnd = MOutputSectionEntryDescList.end();
        Out != OutEnd; ++Out) {
     OutputSectionEntry::iterator In, InBegin = (*Out)->begin(),
                                      InEnd = (*Out)->end();
     for (In = InBegin; In != InEnd; ++In) {
-      if (matched(**In, nullptr, PInputFile, CurInputSection.name().str(),
+      if (matched(**In, Input, PInputFile, CurInputSection.name().str(),
                   IsArchive, Name, InputSectionHash, InputFileHash, NameHash,
                   IsCommonSection))
         return std::make_pair(*Out, *In);
@@ -114,11 +119,16 @@ SectionMap::mapping SectionMap::findOnlyIn(
   OutputSectionEntry::iterator In, InBegin = (*Out)->begin(),
                                    InEnd = (*Out)->end();
   bool IsCommonSection = llvm::isa<CommonELFSection>(&CurInputSection);
+  InputFile *Input = CurInputSection.getInputFile();
+  if (IsCommonSection)
+    Input = llvm::cast<CommonELFSection>(CurInputSection).getOrigin();
+  if (CurInputSection.getOldInputFile())
+    Input = CurInputSection.getOldInputFile();
   RuleContainer *Special = nullptr;
   for (In = InBegin; In != InEnd; ++In) {
     if ((*In)->isSpecial())
       Special = (*In);
-    if (matched(**In, nullptr, PInputFile, CurInputSection.name().str(),
+    if (matched(**In, Input, PInputFile, CurInputSection.name().str(),
                 IsArchive, Name, InputSectionHash, InputFileHash, NameHash,
                 IsCommonSection))
       return std::make_pair(*Out, *In);
@@ -363,7 +373,15 @@ bool SectionMap::matched(const RuleContainer &PInput, InputFile *I,
   }
 
   if (!MatchedArchiveMember && PInput.spec().hasFile()) {
-    bool Res = matched(PInput.spec().file(), PInputFile, FileNameHash);
+    uint64_t MatchingFileHash = FileNameHash;
+    // Exact INPUT/GROUP selectors use the remapped logical filename. With a
+    // replay mapping, RuleMatchingPath already contains the logical filename.
+    if (!IsArchive && I &&
+        I->getInput()->getInputType() == Input::InputType::Script &&
+        PInput.spec().file().hasHash() &&
+        !ThisConfig.options().hasMappingFile())
+      MatchingFileHash = NameHash;
+    bool Res = matched(PInput.spec().file(), PInputFile, MatchingFileHash);
     if (!Res)
       return false;
   }

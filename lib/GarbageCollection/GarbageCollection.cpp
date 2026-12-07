@@ -308,132 +308,132 @@ void GarbageCollection::setUpReachedSectionsAndSymbols() {
       SectionListTy *ReachedSects =
           &MSectionReachedListMap.getReachedList(*ApplySect);
 
-      for (auto &Reloc : ApplySect->getRelocations()) {
-        auto RecordOneRef = [&](Relocation *Reloc) -> void {
-          ResolveInfo *Sym = Reloc->symInfo();
+      auto RecordOneRef = [&](ResolveInfo *Sym) -> void {
+        // only the target symbols defined in the input fragments can make the
+        // reference
+        if (nullptr == Sym)
+          return;
 
-          // only the target symbols defined in the input fragments can make the
-          // reference
-          if (nullptr == Sym)
+        if (Sym->isBitCode()) {
+          InputFile *Input = Sym->resolvedOrigin();
+          Section *Bs =
+              llvm::dyn_cast<eld::BitcodeFile>(Input)->getInputSectionForSymbol(
+                  *Sym);
+          if (!Bs)
             return;
-
-          if (Sym->isBitCode()) {
-            InputFile *Input = Sym->resolvedOrigin();
-            Section *Bs = llvm::dyn_cast<eld::BitcodeFile>(Input)
-                              ->getInputSectionForSymbol(*Sym);
-            if (!Bs)
-              return;
-            ReachedSyms->insert(Sym->outSymbol());
-
-            ReachedSects->insert(Bs);
-
-            MSectionReachedListMap.addToWorkQ(Bs);
-            return;
-          }
-          // If symbol is script defined, traverse over the symbols that is
-          // referenced by the expression and make them live, if this symbol is
-          // live.
-          if (!Sym->isDefine() || (!Sym->outSymbol()->scriptDefined() &&
-                                   !Sym->outSymbol()->hasFragRef())) {
-            if (Sym->isCommon() || Sym->outSymbol()) {
-              std::pair<SymbolListTy::iterator, bool> Result =
-                  ReachedSyms->insert(Sym->outSymbol());
-
-              // For section magic symbol, we mark every section seen before
-              // it refers as reached
-              llvm::StringRef SymName(Sym->outSymbol()->name());
-              llvm::StringRef SectName;
-              if (SymName.starts_with("__start_")) {
-                SectName = SymName.drop_front(8);
-              } else if (SymName.starts_with("__stop_")) {
-                SectName = SymName.drop_front(7);
-              }
-              if (SectName.size() > 0) {
-                // We need keep this section.
-                for (auto &O : ThisModule.getObjectList()) {
-                  ELFObjectFile *ObjFile = llvm::dyn_cast<ELFObjectFile>(O);
-                  if (!ObjFile)
-                    continue;
-                  for (auto &Sect : ObjFile->getSections()) {
-                    ELFSection *Section = llvm::dyn_cast<eld::ELFSection>(Sect);
-                    if (Section->name() == SectName)
-                      ReachedSects->insert(Section);
-                  }
-                }
-              }
-
-              ELFSection *TargetSec = nullptr;
-              if (Sym->outSymbol()->hasFragRef()) {
-                TargetSec = Sym->getOwningSection();
-                ReachedSects->insert(TargetSec);
-              }
-
-              if (Result.second && ThisModule.getPrinter()->traceGC() &&
-                  ApplySect && mayProcessGC(*ApplySect)) {
-                if (FirstField)
-                  stream->indent(column - name.size());
-                else
-                  stream->indent(column);
-                *stream << ThisModule.getNamePool().getDecoratedName(
-                               Sym, ThisConfig.options().shouldDemangle())
-                        << " (Symbol)\n";
-                FirstField = false;
-              }
-              if ((ThisConfig.options().gcCref() == Sym->name()) &&
-                  mayProcessGC(*ApplySect)) {
-                crefMap[Sym->outSymbol()->sectionIndex()].insert(
-                    std::make_pair(ApplySect, Sym));
-              }
-            }
-            return;
-          }
-
-          // only the target symbols defined in the concerned sections can make
-          // the reference
-          ELFSection *TargetSect = nullptr;
-
-          // check if this sym is defined in linker script
-          if (Sym->outSymbol()->scriptDefined()) {
-            std::vector<ResolveInfo *> SymbolsForAssignment;
-            const Assignment *Assignment =
-                ThisModule.getAssignmentForSymbol(Sym->name());
-            if (Assignment) {
-              Assignment->getSymbols(SymbolsForAssignment);
-              for (auto &S : SymbolsForAssignment) {
-                if (S->outSymbol()) {
-                  if (S->outSymbol()->hasFragRef()) {
-                    ReachedSects->insert(S->getOwningSection());
-                    ReachedSyms->insert(S->outSymbol());
-                  }
-                }
-              }
-            }
-            return;
-          }
-
-          TargetSect = Sym->getOwningSection();
-
-          ReachedSects->insert(TargetSect);
           ReachedSyms->insert(Sym->outSymbol());
 
-          if (ThisModule.getPrinter()->traceGC() && ApplySect &&
-              mayProcessGC(*ApplySect)) {
-            if (FirstField)
-              stream->indent(column - name.size());
-            else
-              stream->indent(column);
-            *stream << TargetSect->getDecoratedName(ThisConfig.options())
-                    << " (section) \n";
-            FirstField = false;
+          ReachedSects->insert(Bs);
+
+          MSectionReachedListMap.addToWorkQ(Bs);
+          return;
+        }
+        // If symbol is script defined, traverse over the symbols that is
+        // referenced by the expression and make them live, if this symbol is
+        // live.
+        if (!Sym->isDefine() || (!Sym->outSymbol()->scriptDefined() &&
+                                 !Sym->outSymbol()->hasFragRef())) {
+          if (Sym->isCommon() || Sym->outSymbol()) {
+            std::pair<SymbolListTy::iterator, bool> Result =
+                ReachedSyms->insert(Sym->outSymbol());
+
+            // For section magic symbol, we mark every section seen before
+            // it refers as reached
+            llvm::StringRef SymName(Sym->outSymbol()->name());
+            llvm::StringRef SectName;
+            if (SymName.starts_with("__start_")) {
+              SectName = SymName.drop_front(8);
+            } else if (SymName.starts_with("__stop_")) {
+              SectName = SymName.drop_front(7);
+            }
+            if (SectName.size() > 0) {
+              // We need keep this section.
+              for (auto &O : ThisModule.getObjectList()) {
+                ELFObjectFile *ObjFile = llvm::dyn_cast<ELFObjectFile>(O);
+                if (!ObjFile)
+                  continue;
+                for (auto &Sect : ObjFile->getSections()) {
+                  ELFSection *Section = llvm::dyn_cast<eld::ELFSection>(Sect);
+                  if (Section->name() == SectName)
+                    ReachedSects->insert(Section);
+                }
+              }
+            }
+
+            ELFSection *TargetSec = nullptr;
+            if (Sym->outSymbol()->hasFragRef()) {
+              TargetSec = Sym->getOwningSection();
+              ReachedSects->insert(TargetSec);
+            }
+
+            if (Result.second && ThisModule.getPrinter()->traceGC() &&
+                ApplySect && mayProcessGC(*ApplySect)) {
+              if (FirstField)
+                stream->indent(column - name.size());
+              else
+                stream->indent(column);
+              *stream << ThisModule.getNamePool().getDecoratedName(
+                             Sym, ThisConfig.options().shouldDemangle())
+                      << " (Symbol)\n";
+              FirstField = false;
+            }
+            if ((ThisConfig.options().gcCref() == Sym->name()) &&
+                mayProcessGC(*ApplySect)) {
+              crefMap[Sym->outSymbol()->sectionIndex()].insert(
+                  std::make_pair(ApplySect, Sym));
+            }
           }
-          if ((ThisConfig.options().gcCref() == TargetSect->name()) &&
-              mayProcessGC(*ApplySect)) {
-            crefMap[TargetSect->getIndex()].insert(
-                std::make_pair(ApplySect, Sym));
+          return;
+        }
+
+        // only the target symbols defined in the concerned sections can make
+        // the reference
+        ELFSection *TargetSect = nullptr;
+
+        // check if this sym is defined in linker script
+        if (Sym->outSymbol()->scriptDefined()) {
+          std::vector<ResolveInfo *> SymbolsForAssignment;
+          const Assignment *Assignment =
+              ThisModule.getAssignmentForSymbol(Sym->name());
+          if (Assignment) {
+            Assignment->getSymbols(SymbolsForAssignment);
+            for (auto &S : SymbolsForAssignment) {
+              if (S->outSymbol()) {
+                if (S->outSymbol()->hasFragRef()) {
+                  ReachedSects->insert(S->getOwningSection());
+                  ReachedSyms->insert(S->outSymbol());
+                }
+              }
+            }
           }
-        };
-        RecordOneRef(Reloc);
-      }
+          return;
+        }
+
+        TargetSect = Sym->getOwningSection();
+
+        ReachedSects->insert(TargetSect);
+        ReachedSyms->insert(Sym->outSymbol());
+
+        if (ThisModule.getPrinter()->traceGC() && ApplySect &&
+            mayProcessGC(*ApplySect)) {
+          if (FirstField)
+            stream->indent(column - name.size());
+          else
+            stream->indent(column);
+          *stream << TargetSect->getDecoratedName(ThisConfig.options())
+                  << " (section) \n";
+          FirstField = false;
+        }
+        if ((ThisConfig.options().gcCref() == TargetSect->name()) &&
+            mayProcessGC(*ApplySect)) {
+          crefMap[TargetSect->getIndex()].insert(
+              std::make_pair(ApplySect, Sym));
+        }
+      };
+      for (Relocation *Reloc : ApplySect->getRelocations())
+        RecordOneRef(Reloc->symInfo());
+      for (const auto &Reloc : RelocSect->getRawNonAllocRelocations())
+        RecordOneRef(ObjFile->getSymbol(Reloc.getSymbol(false))->resolveInfo());
     }
   }
   MSectionReachedListMap.findReachedBitCodeSectionsAndSymbols(ThisModule);

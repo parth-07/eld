@@ -1,0 +1,29 @@
+#---Fallbacks.test------------------------- Executable -----------------#
+#BEGIN_COMMENT
+# Retained/partial relocs stay cooked. Mapping a non-alloc input to an alloc
+# output must preserve ABS32 overflow checking, not use raw output-time sync.
+#END_COMMENT
+#START_TEST
+RUN: %clang %clangopts -o %t1.o -c %p/Inputs/1.s
+RUN: %clang %clangopts -o %t2.o -c %p/Inputs/2.s
+RUN: %link %linkopts -o %t1.out %t1.o %t2.o -T %p/Inputs/layout.t \
+RUN:   --emit-relocs
+RUN: %link %linkopts -o %t2.out %t1.o %t2.o -T %p/Inputs/layout.t \
+RUN:   --emit-relocs --verbose
+RUN: cmp %t1.out %t2.out
+RUN: %readelf -r %t1.out | %filecheck %s --check-prefix=RELOCS
+RUN: %link %linkopts -o %t3.o %t1.o %t2.o -r
+RUN: %link %linkopts -o %t4.o %t1.o %t2.o -r --verbose
+RUN: cmp %t3.o %t4.o
+RUN: %readelf -r %t3.o | %filecheck %s --check-prefix=RELOCS
+RUN: %clang %clangopts -o %t5.o -c %p/Inputs/alloc.s
+RUN: %not %link %linkopts -o %t5.out %t5.o %t2.o -T %p/Inputs/alloc.t \
+RUN:   2>&1 | %filecheck %s --check-prefix=ALLOC
+RUN: %clang %clangopts -o %t6.o -c %p/Inputs/special.s
+RUN: %link %linkopts -o %t6.out %t6.o --shared
+RUN: %link %linkopts -o %t7.out %t6.o --shared --verbose
+RUN: cmp %t6.out %t7.out
+#END_TEST
+RELOCS: R_AARCH64_ABS64
+RELOCS: R_AARCH64_ABS32
+ALLOC: relocation R_AARCH64_ABS32 out of range

@@ -28,6 +28,7 @@ class GNULDBackend;
 class IRBuilder;
 class Module;
 class InputFile;
+class MergeDataFragment;
 struct MergeableConstant;
 struct MergeableString;
 
@@ -140,6 +141,13 @@ public:
   virtual std::pair<Fragment *, uint64_t>
   findFragmentForMergeStr(const ELFSection *RelocationSection,
                           const Relocation *R, MergeStringFragment *F) const;
+
+  std::pair<Fragment *, uint64_t>
+  findFragmentForMergeConstant(const ELFSection *RelocationSection,
+                               const Relocation *R, MergeDataFragment *F) const;
+
+  /// Final S+A for a raw non-alloc absolute relocation, without merge overrides.
+  uint64_t getRawNonAllocAbsValue(const ELFSection *S, Relocation &R);
 
   virtual bool doMergeStrings(ELFSection *S);
   virtual bool doMergeConstants(ELFSection *S);

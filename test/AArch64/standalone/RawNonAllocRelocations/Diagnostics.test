@@ -1,0 +1,34 @@
+#---Diagnostics.test----------------------- Executable -----------------#
+#BEGIN_COMMENT
+# Validate raw record extents/indexes at read time and keep cooked diagnostics
+# for undefined and unsupported symbols/relocations and NOCROSSREFS.
+#END_COMMENT
+#START_TEST
+RUN: %yaml2obj -o %t1.o %p/Inputs/reloc.yaml -D OFFSET=1
+RUN: %not %link %linkopts -o %t1.out %t1.o 2>&1 \
+RUN:   | %filecheck %s --check-prefix=EXTENT
+RUN: %yaml2obj -o %t2.o %p/Inputs/reloc.yaml -D SYMBOL=999
+RUN: %not %link %linkopts -o %t2.out %t2.o 2>&1 \
+RUN:   | %filecheck %s --check-prefix=INDEX
+RUN: %yaml2obj -o %t3.o %p/Inputs/reloc.yaml -D SYMINDEX=SHN_UNDEF
+RUN: %not %link %linkopts -o %t3.out %t3.o 2>&1 \
+RUN:   | %filecheck %s --check-prefix=UNDEF
+RUN: %yaml2obj -o %t4.o %p/Inputs/reloc.yaml -D TYPE=0xffff
+RUN: %not %link %linkopts -o %t4.out %t4.o 2>&1 \
+RUN:   | %filecheck %s --check-prefix=TYPE
+RUN: %yaml2obj -o %t5.o %p/Inputs/reloc.yaml -D TYPE=R_AARCH64_ABS32 \
+RUN:   -D SECTION_TYPE=SHT_REL
+RUN: %link %linkopts -o %t5.out %t5.o
+RUN: %link %linkopts -o %t6.out %t5.o --verbose
+RUN: cmp %t5.out %t6.out
+RUN: %clang %clangopts -o %t7.o -c %p/Inputs/1.s
+RUN: %clang %clangopts -o %t8.o -c %p/Inputs/2.s
+RUN: %not %link %linkopts -o %t7.out %t7.o %t8.o \
+RUN:   -T %p/Inputs/nocrossrefs.t \
+RUN:   2>&1 | %filecheck %s --check-prefix=CROSS
+#END_TEST
+EXTENT: relocation patch extends beyond section .debug_raw
+INDEX: can not read symbol[999]
+UNDEF: undefined reference to{{.*}}value
+TYPE: Found unsupported reloc type 65535
+CROSS: prohibited cross reference

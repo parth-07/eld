@@ -296,6 +296,45 @@ bool Relocator::doMergeStrings(ELFSection *S) {
   return true;
 }
 
+std::pair<Fragment *, uint64_t> Relocator::findFragmentForMergeConstant(
+    const ELFSection *S, const Relocation *R, MergeDataFragment *F) const {
+  uint32_t Addend = getAddend(R);
+  const MergeableConstant *C = F->getConstantAtOffset(Addend);
+  if (!C)
+    return {nullptr, 0};
+  uint32_t OffsetInConstant = Addend - C->InputOffset;
+  OutputSectionEntry *OutputSection = F->getOwningSection()->getOutputSection();
+  if (const MergeableConstant *Merged = OutputSection->getMergedConstant(C)) {
+    if (m_Config.getPrinter()->isVerbose() ||
+        m_Config.getPrinter()->traceMergeConstants())
+      traceMergeConstants(S, R, C, Merged);
+    C = Merged;
+  }
+  return {C->Fragment, C->InputOffset + OffsetInConstant};
+}
+
+uint64_t Relocator::getRawNonAllocAbsValue(const ELFSection *S, Relocation &R) {
+  FragmentRef *Ref = R.symInfo()->outSymbol()->fragRef();
+  std::pair<Fragment *, uint64_t> Target{nullptr, 0};
+  if (Ref && Ref->frag() && R.symInfo()->isSection()) {
+    if (m_Config.options().mergeStrings())
+      if (auto *F = llvm::dyn_cast<MergeStringFragment>(Ref->frag()))
+        Target = findFragmentForMergeStr(S, &R, F);
+    if (m_Config.options().getMergeConstants())
+      if (auto *F = llvm::dyn_cast<MergeDataFragment>(Ref->frag()))
+        Target = findFragmentForMergeConstant(S, &R, F);
+  }
+  if (!Target.first)
+    return R.symValue(m_Module) + R.addend();
+
+  // Do not register stack descriptors in Relocation's persistent override map.
+  FragmentRef MergedRef(*Target.first, Target.second);
+  adjustAddend(&R);
+  ELFSection *Output = MergedRef.getOutputELFSection();
+  return MergedRef.getOutputOffset(m_Module) +
+         (Output->isAlloc() ? Output->addr() : 0) + R.addend();
+}
+
 bool Relocator::doMergeConstants(ELFSection *S) {
   auto DoMergeConstReloc = [&](Relocation *R) -> void {
     if (!R->isMergeKind() || !R->symInfo()->isSection() ||
@@ -308,27 +347,16 @@ bool Relocator::doMergeConstants(ELFSection *S) {
     if (!MDF)
       return;
 
-    uint32_t Addend = getAddend(R);
-    const MergeableConstant *C = MDF->getConstantAtOffset(Addend);
-    if (!C)
+    auto [Frag, Offset] = findFragmentForMergeConstant(S, R, MDF);
+    if (!Frag)
       return;
-    uint32_t OffsetInConstant = Addend - C->InputOffset;
-    OutputSectionEntry *OutputSection =
-        MDF->getOwningSection()->getOutputSection();
-    if (const MergeableConstant *Merged = OutputSection->getMergedConstant(C)) {
-      if (m_Config.getPrinter()->isVerbose() ||
-          m_Config.getPrinter()->traceMergeConstants())
-        traceMergeConstants(S, R, C, Merged);
-      C = Merged;
-    }
 
     // Recompute architecture-specific addend before replacing the fragment
     // target. Some targets encode/track addends differently (e.g. Hexagon).
     adjustAddend(R);
     // Point directly at the selected canonical constant while preserving the
     // original intra-constant byte offset.
-    R->modifyRelocationFragmentRef(
-        make<FragmentRef>(*C->Fragment, C->InputOffset + OffsetInConstant));
+    R->modifyRelocationFragmentRef(make<FragmentRef>(*Frag, Offset));
   };
 
   for (Relocation *R : S->getLink()->getRelocations())

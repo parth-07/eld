@@ -502,6 +502,7 @@ bool Linker::resolve() {
     // Targets can update any information, if they care about.
     LinkerProgress->incrementAndDisplayProgress("Finalize output sections");
     Backend->finishAssignOutputSections();
+    ObjLinker->materializeRawNonAllocRelocations();
   }
 
   if (!ThisConfig->getDiagEngine()->diagnose()) {
@@ -790,6 +791,8 @@ bool Linker::emit() {
     ThisConfig->raiseDiagEntry(std::move(ExpPostProcess.error()));
     return false;
   }
+  if (!ThisConfig->getDiagEngine()->diagnose())
+    return false;
 
   // Update Build ID and sync
   eld::Expected<void> E = Backend->finalizeAndEmitBuildID(*OutputOrError.get());

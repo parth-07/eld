@@ -75,6 +75,7 @@
 #include "eld/Target/Relocator.h"
 #include "llvm/ADT/MapVector.h"
 #include "llvm/ADT/ScopeExit.h"
+#include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/StringSet.h"
 #include "llvm/ADT/StringSwitch.h"
 #include "llvm/BinaryFormat/ELF.h"
@@ -812,6 +813,50 @@ bool ObjectLinker::readRelocations() {
       return false;
   }
   return true;
+}
+
+void ObjectLinker::materializeRawNonAllocRelocations() {
+  if (ThisConfig.targets().triple().getArch() != llvm::Triple::aarch64 ||
+      (ThisConfig.codeGenType() != LinkerConfig::Exec &&
+       ThisConfig.codeGenType() != LinkerConfig::DynObj) ||
+      ThisConfig.options().emitRelocs())
+    return;
+
+  // Output flags are not finalized yet. Infer potential ALLOC outputs from
+  // matched inputs once, before GC can discard any of those inputs.
+  llvm::SmallPtrSet<OutputSectionEntry *, 16> AllocOutputs;
+  for (InputFile *Input : ThisModule->getObjectList()) {
+    auto *Obj = llvm::dyn_cast<ObjectFile>(Input);
+    if (!Obj)
+      continue;
+    for (Section *S : Obj->getSections())
+      if (auto *ES = llvm::dyn_cast<ELFSection>(S))
+        if (ES->isAlloc() && ES->getOutputSection())
+          AllocOutputs.insert(ES->getOutputSection());
+  }
+  for (InputFile *Input : ThisModule->getObjectList()) {
+    auto *Obj = llvm::dyn_cast<ELFObjectFile>(Input);
+    if (!Obj)
+      continue;
+    for (ELFSection *RS : Obj->getRelocationSections()) {
+      auto Raw = RS->getRawNonAllocRelocations();
+      if (Raw.empty() || RS->isIgnore() || RS->isDiscard())
+        continue;
+      ELFSection *Patched = RS->getLink();
+      ELFSection *Output = Patched->getOutputELFSection();
+      if (Output && !Output->isAlloc() &&
+          !AllocOutputs.contains(Patched->getOutputSection()))
+        continue;
+      for (const auto &R : Raw) {
+        Relocation *Cooked = IRBuilder::addRelocation(
+            getTargetBackend().getRelocator(), Patched, R.getType(false),
+            *Obj->getSymbol(R.getSymbol(false)), R.r_offset, R.r_addend);
+        if (Cooked)
+          Patched->addRelocation(Cooked);
+      }
+      RS->setRawNonAllocRelocations({});
+    }
+  }
 }
 
 void ObjectLinker::mergeNonAllocStrings(
@@ -2283,6 +2328,13 @@ void ObjectLinker::scanRelocationsHelper(InputFile *Input, size_t InputIndex,
     const size_t ThisSectIndex = SectIndex++;
     if (Rs->isIgnore() || Rs->isDiscard())
       continue;
+    // Preserve early discarded-reference diagnostics without retaining objects.
+    for (const auto &R : Rs->getRawNonAllocRelocations()) {
+      FragmentRef Patch(*Rs->getLink()->getFrontFragment(), R.r_offset);
+      Relocation Reloc(R.getType(false), &Patch, R.r_addend, 0);
+      Reloc.setSymInfo(ObjFile->getSymbol(R.getSymbol(false))->resolveInfo());
+      getTargetBackend().maySkipRelocProcessing(&Reloc);
+    }
     size_t RelocIndex = 0;
     for (Relocation *Relocation : Rs->getLink()->getRelocations()) {
       const size_t ThisRelocIndex = RelocIndex++;
@@ -2612,51 +2664,8 @@ bool ObjectLinker::relocation(bool EmitRelocs) {
         continue;
       if (Rs->isDiscard())
         continue;
-      auto ProcessReloc = [&](Relocation *Relocation) -> bool {
-        // bypass the reloc if the symbol is in the discarded input section
-        ResolveInfo *Info = Relocation->symInfo();
-
-        // Dont process relocations that are relaxed.
-        if (getTargetBackend().isRelocationRelaxed(Relocation))
-          return false;
-
-        if (!Info->outSymbol()->hasFragRef() &&
-            ResolveInfo::Section == Info->type() &&
-            ResolveInfo::Undefined == Info->desc())
-          return false;
-
-        if ((Info->outSymbol()->hasFragRef() && Info->outSymbol()
-                                                    ->fragRef()
-                                                    ->frag()
-                                                    ->getOwningSection()
-                                                    ->isDiscard()))
-          return false;
-
-        ELFSection *ApplySect =
-            Relocation->targetRef()->frag()->getOwningSection();
-        // bypass the reloc if the section where it sits will be discarded.
-        if (ApplySect->isIgnore())
-          return false;
-        if (ApplySect->isDiscard())
-          return false;
-        ELFSection *TargetSect = Relocation->targetSection();
-        if (Info->outSymbol()->shouldIgnore() ||
-            (Info->outSymbol()->fragRef() &&
-             Info->outSymbol()->fragRef()->isDiscard()) ||
-            (TargetSect && TargetSect->isIgnore())) {
-          if (ThisModule->getPrinter()->isVerbose())
-            ThisConfig.raise(Diag::applying_endof_image_address)
-                << Info->name()
-                << Relocation->getTargetPath(ThisConfig.options())
-                << Relocation->getSourcePath(ThisConfig.options());
-          Relocation->target() =
-              getTargetBackend().getValueForDiscardedRelocations(Relocation);
-          return false;
-        }
-        return true;
-      };
       for (auto &Relocation : Rs->getLink()->getRelocations()) {
-        if (ProcessReloc(Relocation)) {
+        if (processRelocation(Relocation)) {
           if (EmitRelocs)
             EmitOneReloc(Relocation);
           Relocation->apply(*getTargetBackend().getRelocator());
@@ -2717,6 +2726,33 @@ bool ObjectLinker::relocation(bool EmitRelocs) {
 
   // apply relocations
   if (!ThisConfig.getDiagEngine()->diagnose()) {
+    return false;
+  }
+  return true;
+}
+
+bool ObjectLinker::processRelocation(Relocation *R) {
+  ResolveInfo *Info = R->symInfo();
+  if (getTargetBackend().isRelocationRelaxed(R))
+    return false;
+  if (!Info->outSymbol()->hasFragRef() && Info->isSection() && Info->isUndef())
+    return false;
+  if (Info->outSymbol()->hasFragRef() &&
+      Info->outSymbol()->fragRef()->frag()->getOwningSection()->isDiscard())
+    return false;
+  ELFSection *ApplySect = R->targetRef()->frag()->getOwningSection();
+  if (ApplySect->isIgnore() || ApplySect->isDiscard())
+    return false;
+  ELFSection *TargetSect = R->targetSection();
+  if (Info->outSymbol()->shouldIgnore() ||
+      (Info->outSymbol()->fragRef() &&
+       Info->outSymbol()->fragRef()->isDiscard()) ||
+      (TargetSect && TargetSect->isIgnore())) {
+    if (ThisModule->getPrinter()->isVerbose())
+      ThisConfig.raise(Diag::applying_endof_image_address)
+          << Info->name() << R->getTargetPath(ThisConfig.options())
+          << R->getSourcePath(ThisConfig.options());
+    R->target() = getTargetBackend().getValueForDiscardedRelocations(R);
     return false;
   }
   return true;
@@ -2830,6 +2866,25 @@ void ObjectLinker::syncRelocationResult(uint8_t *Data, InputFile *Input) {
       continue;
     if (Rs->isDiscard())
       continue;
+
+    ELFSection *Patched = Rs->getLink();
+    if (!Rs->getRawNonAllocRelocations().empty() && !Patched->isIgnore() &&
+        !Patched->isDiscard()) {
+      Relocator *Relocator = getTargetBackend().getRelocator();
+      for (const auto &R : Rs->getRawNonAllocRelocations()) {
+        FragmentRef Patch(*Patched->getFrontFragment(), R.r_offset);
+        Relocation Reloc(Relocator, R.getType(false), &Patch, R.r_addend);
+        Reloc.setSymInfo(ObjFile->getSymbol(R.getSymbol(false))->resolveInfo());
+        // Sync (unlike apply) leaves undefined section references untouched.
+        ResolveInfo *Info = Reloc.symInfo();
+        if (!Info->outSymbol()->hasFragRef() && Info->isSection() &&
+            Info->isUndef())
+          continue;
+        if (processRelocation(&Reloc))
+          Reloc.target() = Relocator->getRawNonAllocAbsValue(Rs, Reloc);
+        writeRelocationResult(Reloc, Data);
+      }
+    }
 
     for (auto &Relocation : Rs->getLink()->getRelocations()) {
 
