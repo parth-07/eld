@@ -1,8 +1,8 @@
 {
   "summary": {
-    "artifactCount": 5,
-    "activeArtifacts": 5,
-    "totalSize": "97.41 MB"
+    "artifactCount": 4,
+    "activeArtifacts": 4,
+    "totalSize": "77.93 MB"
   },
   "workflows": [
     {
@@ -10,33 +10,27 @@
       "artifacts": [
         {
           "name": "github-pages",
-          "size": "19.48 MB",
-          "createdAt": "2026-12-26T14:30:15Z",
-          "expiresAt": "2026-12-27T14:30:13Z"
+          "size": "19.49 MB",
+          "createdAt": "2026-12-27T09:41:44Z",
+          "expiresAt": "2026-12-28T09:41:43Z"
         },
         {
           "name": "github-pages",
           "size": "19.48 MB",
-          "createdAt": "2026-12-26T07:53:31Z",
-          "expiresAt": "2026-12-27T07:53:29Z"
+          "createdAt": "2026-12-27T02:58:12Z",
+          "expiresAt": "2026-12-28T02:58:10Z"
         },
         {
           "name": "github-pages",
           "size": "19.48 MB",
-          "createdAt": "2026-12-26T01:53:12Z",
-          "expiresAt": "2026-12-27T01:53:09Z"
+          "createdAt": "2026-12-26T23:10:13Z",
+          "expiresAt": "2026-12-27T23:10:11Z"
         },
         {
           "name": "github-pages",
           "size": "19.48 MB",
-          "createdAt": "2026-12-25T21:43:14Z",
-          "expiresAt": "2026-12-26T21:43:12Z"
-        },
-        {
-          "name": "github-pages",
-          "size": "19.48 MB",
-          "createdAt": "2026-12-25T16:55:18Z",
-          "expiresAt": "2026-12-26T16:55:16Z"
+          "createdAt": "2026-12-26T19:10:38Z",
+          "expiresAt": "2026-12-27T19:10:36Z"
         }
       ]
     }
