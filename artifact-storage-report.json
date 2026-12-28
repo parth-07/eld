@@ -10,27 +10,27 @@
       "artifacts": [
         {
           "name": "github-pages",
+          "size": "19.48 MB",
+          "createdAt": "2026-12-28T19:30:53Z",
+          "expiresAt": "2026-12-29T19:30:51Z"
+        },
+        {
+          "name": "github-pages",
+          "size": "19.48 MB",
+          "createdAt": "2026-12-28T08:55:17Z",
+          "expiresAt": "2026-12-29T08:55:15Z"
+        },
+        {
+          "name": "github-pages",
+          "size": "19.48 MB",
+          "createdAt": "2026-12-28T01:45:33Z",
+          "expiresAt": "2026-12-29T01:45:31Z"
+        },
+        {
+          "name": "github-pages",
           "size": "19.49 MB",
-          "createdAt": "2026-12-27T09:41:44Z",
-          "expiresAt": "2026-12-28T09:41:43Z"
-        },
-        {
-          "name": "github-pages",
-          "size": "19.48 MB",
-          "createdAt": "2026-12-27T02:58:12Z",
-          "expiresAt": "2026-12-28T02:58:10Z"
-        },
-        {
-          "name": "github-pages",
-          "size": "19.48 MB",
-          "createdAt": "2026-12-26T23:10:13Z",
-          "expiresAt": "2026-12-27T23:10:11Z"
-        },
-        {
-          "name": "github-pages",
-          "size": "19.48 MB",
-          "createdAt": "2026-12-26T19:10:38Z",
-          "expiresAt": "2026-12-27T19:10:36Z"
+          "createdAt": "2026-12-27T21:09:12Z",
+          "expiresAt": "2026-12-28T21:09:09Z"
         }
       ]
     }
